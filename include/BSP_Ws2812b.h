@@ -38,6 +38,19 @@ public:
      */
     static bool isReady();
 
+    /**
+     * @brief 返回带 gamma 校正的颜色值（使用内部 gamma 表）
+     * @param r 红
+     * @param g 绿
+     * @param b 蓝
+     */
+    static uint32_t colorCorrected(uint8_t r, uint8_t g, uint8_t b);
+
+    /**
+     * @brief 设置 gamma 值并重建查找表（默认 2.2）
+     */
+    static void setGamma(float gamma);
+
 private:
     BSP_Ws2812b() = delete;
 };

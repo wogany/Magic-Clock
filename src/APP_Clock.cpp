@@ -14,22 +14,28 @@ volatile bool APP_Clock::s_24Hour = true;
 // NVS 键名
 static const char* NVS_KEY_24 = "use24h";
 static const char* NVS_KEY_PALETTE = "palette";
+static const char* NVS_KEY_BRIGHT = "brightness_idx";
+// 亮度档位
+static const uint8_t BRIGHTNESS_LEVELS[] = {30, 60, 90, 120, 150};
+static const uint8_t BRIGHTNESS_COUNT = sizeof(BRIGHTNESS_LEVELS)/sizeof(BRIGHTNESS_LEVELS[0]);
+static volatile uint8_t s_brightnessIndex = 0; // 索引到 BRIGHTNESS_LEVELS
+static volatile bool s_brightnessMode = false; // 是否处于亮度调节界面
+static uint32_t s_lastKey4Ms = 0; // 上次 KEY4 短按时间（ms）
+static const uint32_t BRIGHTNESS_UI_TIMEOUT_MS = 3000; // 3s 无操作退出
+// 亮度调节界面颜色 (#3f72af)
+static const uint8_t BRIGHT_UI_R = 0x3f;
+static const uint8_t BRIGHT_UI_G = 0x72;
+static const uint8_t BRIGHT_UI_B = 0xaf;
+// 每档对应的指示颜色：#E0F7FA、#80DEEA、#26C6DA、#0097A7、#006064
 // 校准任务状态
 static volatile bool s_calibrating = false;
 
-// 配色方案（来自 docs/配色方案.md）
-struct Palette {
-    uint8_t hr, hg, hb; // hour color RGB
-    uint8_t mr, mg, mb; // minute color RGB
-    uint8_t sr, sg, sb; // second color RGB
-};
-static const Palette PALETTES[] = {
-    {45,108,223, 70,195,219, 243,241,105},
-    {249,237,105, 240,138,93, 184,59,94},
-    {111,231,221, 52,144,222, 102,57,166}
-};
-static const uint8_t PALETTE_COUNT = sizeof(PALETTES)/sizeof(PALETTES[0]);
+// 配色索引与调色板索引（显示细节由 APP_Display 管理）
 static volatile uint8_t s_paletteIndex = 0;
+// 呼吸灯模式标记与时间追踪（系统业务：何时开启/关闭、周期由 APP_Clock 管理）
+static volatile bool s_breathingMode = false;
+static uint32_t s_breathStartMs = 0;
+static uint32_t s_lastBreathUpdateMs = 0;
 
 // 后台校准任务：启动 NTP 并等待一次时间可用，然后打印结果并退出
 static void calibrateTimeTask(void* pv)
@@ -66,6 +72,8 @@ static void calibrateTimeTask(void* pv)
     vTaskDelete(nullptr);
 }
 
+// 显示细节由 APP_Display 负责
+
 void APP_Clock::begin() {
     // 绑定按键回调
     BSP_Button::attachCallback(onButton);
@@ -77,63 +85,63 @@ void APP_Clock::begin() {
         s_24Hour = prefs->getBool(NVS_KEY_24, true);
         // 读取配色索引，默认 0
         s_paletteIndex = static_cast<uint8_t>(prefs->getUInt(NVS_KEY_PALETTE, 0));
+        // 读取亮度索引，默认 0
+        s_brightnessIndex = static_cast<uint8_t>(prefs->getUInt(NVS_KEY_BRIGHT, 0) % BRIGHTNESS_COUNT);
         printf("APP_Clock: hour mode loaded: %s\n", s_24Hour ? "24h" : "12h");
     }
+    // 灯带硬件由 APP_Display 负责首次渲染与亮度设置；这里仅保持系统状态
 }
 
 void APP_Clock::loop() {
     // 处理按键事件队列（BSP 层负责中断与队列）
     BSP_Button::processEvents();
 
-    if (s_state == State::ON) {
-        // 如果 WiFi 已连接且 NTP 有时间，显示时间（小时和分钟）
-        if (BSP_Wifi::isConnected() && BSP_Wifi::getTime() != 0) {
-                // 显示完整时分秒：HH:MM:SS，分别映射到组 0..5（每组 15 像素）
-                time_t now = BSP_Wifi::getTime();
-                struct tm tmstruct;
-                localtime_r(&now, &tmstruct);
-                int hour = tmstruct.tm_hour;
-                // 根据 12/24 小时制转换
-                if (!s_24Hour) {
-                    int h = hour % 12;
-                    if (h == 0) h = 12; // 12 小时制中 0 点显示为 12
-                    hour = h;
-                }
-                int minute = tmstruct.tm_min;
-                int second = tmstruct.tm_sec;
-
-                Adafruit_NeoPixel* strip = BSP_Ws2812b::getStrip();
-                if (strip) {
-                    // 根据当前配色表选择每类数字的颜色
-                    Palette p = PALETTES[s_paletteIndex % PALETTE_COUNT];
-                    uint32_t colorHour = strip->Color(p.hr, p.hg, p.hb);
-                    uint32_t colorMin = strip->Color(p.mr, p.mg, p.mb);
-                    uint32_t colorSec = strip->Color(p.sr, p.sg, p.sb);
-                    // 先读取当前像素缓存以检测是否发生变化
-                    uint16_t total = strip->numPixels();
-                    uint32_t* old = new uint32_t[total];
-                    for (uint16_t i = 0; i < total; ++i) old[i] = strip->getPixelColor(i);
-
-                    // 小时十位、小时个位 -> 组 0,1
-                    APP_Display::displayDigit((hour/10)%10, 0*15, colorHour);
-                    APP_Display::displayDigit(hour%10, 1*15, colorHour);
-                    // 分钟十位、分钟个位 -> 组 2,3
-                    APP_Display::displayDigit((minute/10)%10, 2*15, colorMin);
-                    APP_Display::displayDigit(minute%10, 3*15, colorMin);
-                    // 秒十位、秒个位 -> 组 4,5
-                    APP_Display::displayDigit((second/10)%10, 4*15, colorSec);
-                    APP_Display::displayDigit(second%10, 5*15, colorSec);
-
-                    // 比较并在有变化时刷新
-                    bool changed = false;
-                    for (uint16_t i = 0; i < total; ++i) {
-                        if (strip->getPixelColor(i) != old[i]) { changed = true; break; }
-                    }
-                    if (changed) strip->show();
-                    delete[] old;
-                }
+    // 先处理亮度界面超时：若 3s 无 KEY4 操作则退出亮度界面
+    if (s_brightnessMode) {
+        uint32_t nowMs = millis();
+        if (nowMs - s_lastKey4Ms > BRIGHTNESS_UI_TIMEOUT_MS) {
+            s_brightnessMode = false;
+            printf("APP_Clock: exit brightness UI (timeout)\n");
         }
     }
+
+    // 构建显示状态并交由 APP_Display 负责渲染（APP_Display 处理像素写入、差分比较与单次 show）
+    APP_Display::DisplayState ds{};
+    ds.powerOn = (s_state == State::ON);
+    ds.brightnessMode = s_brightnessMode;
+    ds.brightnessIndex = s_brightnessIndex;
+    ds.breathingMode = s_breathingMode;
+    ds.paletteIndex = s_paletteIndex;
+    ds.is24Hour = s_24Hour;
+
+    // 计算当前时间（若可用）并填充到显示状态
+    if (BSP_Wifi::isConnected() && BSP_Wifi::getTime() != 0) {
+        time_t now = BSP_Wifi::getTime();
+        struct tm tmstruct;
+        localtime_r(&now, &tmstruct);
+        int hour = tmstruct.tm_hour;
+        if (!s_24Hour) { int h = hour % 12; if (h == 0) h = 12; hour = h; }
+        ds.hour = (uint8_t)hour;
+        ds.minute = (uint8_t)tmstruct.tm_min;
+        ds.second = (uint8_t)tmstruct.tm_sec;
+    } else {
+        ds.hour = ds.minute = ds.second = 0;
+    }
+
+    // 计算目标亮度（由系统逻辑决定，显示层只负责应用）
+    uint8_t targetBrightness = BRIGHTNESS_LEVELS[s_brightnessIndex];
+    if (s_breathingMode) {
+        uint32_t nowMs = millis();
+        if (s_breathStartMs == 0) s_breathStartMs = nowMs;
+        uint32_t phase = (nowMs - s_breathStartMs) % 6000; // 6s 周期
+        float factor = (phase < 3000) ? ((float)phase / 3000.0f) : ((float)(6000 - phase) / 3000.0f);
+        uint8_t base = BRIGHTNESS_LEVELS[s_brightnessIndex];
+        uint8_t cur = (uint8_t)(base * factor + 0.5f);
+        targetBrightness = cur;
+    }
+    ds.targetBrightness = targetBrightness;
+
+    APP_Display::render(ds);
 }
 
 void APP_Clock::onButton(uint8_t id, BSP_Button::Event ev) {
@@ -170,21 +178,64 @@ void APP_Clock::onButton(uint8_t id, BSP_Button::Event ev) {
     // KEY3 短按：循环切换配色并持久化
     if (id == BSP_Button::BT3 && ev == BSP_Button::EVENT_SHORT_PRESS) {
         Preferences* prefs = BSP_Nvs::getPreferences();
-        s_paletteIndex = (s_paletteIndex + 1) % PALETTE_COUNT;
+        s_paletteIndex = (s_paletteIndex + 1) % APP_Display::getPaletteCount();
         if (prefs) prefs->putUInt(NVS_KEY_PALETTE, s_paletteIndex);
         printf("APP_Clock: BT3 SHORT_PRESS -> palette %u\n", (unsigned)s_paletteIndex);
         return;
     }
 
-    // 仅处理 KEY1 的长按（3 秒）作为开/关切换
-    if (id != BSP_Button::BT1) return;
-    if (ev != BSP_Button::EVENT_LONG_PRESS) return;
+    // KEY3 长按：进入/退出呼吸灯模式
+    if (id == BSP_Button::BT3 && ev == BSP_Button::EVENT_LONG_PRESS) {
+        // 仅在开机状态下允许切换呼吸灯
+        if (s_state == State::OFF) {
+            printf("APP_Clock: BT3 LONG_PRESS -> ignored (power off)\n");
+            return;
+        }
+        s_breathingMode = !s_breathingMode;
+        if (s_breathingMode) {
+            s_breathStartMs = millis();
+            s_lastBreathUpdateMs = 0;
+            printf("APP_Clock: BT3 LONG_PRESS -> breathing ON\n");
+        } else {
+            // 退出呼吸时恢复持久化的亮度档位（显示层将在下一次 render 中应用）
+            printf("APP_Clock: BT3 LONG_PRESS -> breathing OFF\n");
+        }
+        return;
+    }
+
+    // KEY4 短按：进入或在亮度调节界面循环切换亮度
+    if (id == BSP_Button::BT4 && ev == BSP_Button::EVENT_SHORT_PRESS) {
+        // 如果当前不在亮度界面则进入亮度界面（记录时间）
+        if (!s_brightnessMode) {
+            s_brightnessMode = true;
+            s_lastKey4Ms = millis();
+            printf("APP_Clock: enter brightness UI\n");
+            return;
+        }
+
+        // 在亮度界面下短按循环切换亮度档位并应用
+        s_brightnessMode = true;
+        s_lastKey4Ms = millis();
+        s_brightnessIndex = (s_brightnessIndex + 1) % BRIGHTNESS_COUNT;
+        uint8_t level = BRIGHTNESS_LEVELS[s_brightnessIndex];
+        Preferences* prefs2 = BSP_Nvs::getPreferences();
+        if (prefs2) prefs2->putUInt(NVS_KEY_BRIGHT, s_brightnessIndex);
+        printf("APP_Clock: BT4 SHORT_PRESS -> brightness %u (idx=%u)\n", (unsigned)level, (unsigned)s_brightnessIndex);
+        return;
+    }
+
+    // 如果在亮度调节界面，除 KEY1（长按开关）外忽略其它按键
+    if (s_brightnessMode) {
+        if (id != BSP_Button::BT1) return;
+        if (ev != BSP_Button::EVENT_LONG_PRESS) return;
+    } else {
+        // 非亮度界面：仅处理 KEY1 的长按（3 秒）作为开/关切换
+        if (id != BSP_Button::BT1) return;
+        if (ev != BSP_Button::EVENT_LONG_PRESS) return;
+    }
 
     if (s_state == State::OFF) {
         s_state = State::ON;
-        // 开机后确保灯带亮度已设置
-        Adafruit_NeoPixel* strip = BSP_Ws2812b::getStrip();
-        if (strip) strip->setBrightness(30);
         // 若 WiFi 已连接，尝试启动 NTP
         if (BSP_Wifi::isConnected()) {
             BSP_Wifi::startNTP("pool.ntp.org", 8*3600, 0);
@@ -197,28 +248,6 @@ void APP_Clock::onButton(uint8_t id, BSP_Button::Event ev) {
         }
     } else {
         s_state = State::OFF;
-        // 关机时清除显示（清理前 4 组用于 HH:MM:SS 的前 4 组或更多）
-        // 清除 6 组并仅在像素实际变化时刷新
-        Adafruit_NeoPixel* strip = BSP_Ws2812b::getStrip();
-        if (strip) {
-            uint16_t total = strip->numPixels();
-            uint32_t* old = new uint32_t[total];
-            for (uint16_t i = 0; i < total; ++i) old[i] = strip->getPixelColor(i);
-
-            APP_Display::clear(0);
-            APP_Display::clear(1*15);
-            APP_Display::clear(2*15);
-            APP_Display::clear(3*15);
-            APP_Display::clear(4*15);
-            APP_Display::clear(5*15);
-
-            bool changed = false;
-            for (uint16_t i = 0; i < total; ++i) {
-                if (strip->getPixelColor(i) != old[i]) { changed = true; break; }
-            }
-            if (changed) strip->show();
-            delete[] old;
-        }
         // 事件日志
         {
             String ts = BSP_Wifi::getTimeString();

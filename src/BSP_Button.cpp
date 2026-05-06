@@ -27,9 +27,9 @@ namespace
 
     // 长按阈值（微秒）
     uint64_t s_longPressUs[BSP_Button::BUTTON_COUNT] = {3000ULL * 1000ULL, 3000ULL * 1000ULL, 3000ULL * 1000ULL, 5000ULL * 1000ULL};
-    // 短按时间窗口（微秒）：已更新为 300ms ~ 700ms（按键松开且持续时长在区间内视为短按）
-    uint64_t s_shortMinUs[BSP_Button::BUTTON_COUNT] = {300ULL * 1000ULL, 300ULL * 1000ULL, 300ULL * 1000ULL, 300ULL * 1000ULL};
-    uint64_t s_shortMaxUs[BSP_Button::BUTTON_COUNT] = {700ULL * 1000ULL, 700ULL * 1000ULL, 700ULL * 1000ULL, 700ULL * 1000ULL};
+    // 短按时间窗口（微秒）：已更新为 200ms ~ 500ms（按键松开且持续时长在区间内视为短按）
+    uint64_t s_shortMinUs[BSP_Button::BUTTON_COUNT] = {200ULL * 1000ULL, 200ULL * 1000ULL, 200ULL * 1000ULL, 200ULL * 1000ULL};
+    uint64_t s_shortMaxUs[BSP_Button::BUTTON_COUNT] = {500ULL * 1000ULL, 500ULL * 1000ULL, 500ULL * 1000ULL, 500ULL * 1000ULL};
     // 标记是否已在按下期间触发过长按事件（用于避免释放时重复触发）
     volatile bool s_longFired[BSP_Button::BUTTON_COUNT] = {false, false, false, false};
 
