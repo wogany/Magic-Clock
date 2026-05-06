@@ -4,5 +4,9 @@
 			"path": "."
 		}
 	],
-	"settings": {}
+	"settings": {
+		"chat.tools.terminal.autoApprove": {
+			"C:\\Users\\JG-WGY\\.platformio\\penv\\Scripts\\platformio.exe": true
+		}
+	}
 }
