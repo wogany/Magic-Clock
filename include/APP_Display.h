@@ -1,3 +1,9 @@
+/**
+ * @file APP_Display.h
+ * @brief APP 层：数字显示渲染模块（基于 0-9 字模，每位 15 像素）
+ *
+ * 负责数字到像素的映射、配色方案、差分刷新、后台显示任务。
+ */
 #ifndef APP_DISPLAY_H
 #define APP_DISPLAY_H
 
@@ -17,38 +23,51 @@ public:
     static void begin();
 
     /**
+     * @brief 释放显示模块资源（停止显示任务、释放缓冲区、删除同步原语）
+     */
+    static void end();
+
+    /**
      * @brief 在指定基点显示单个数字（0-9）
-     * @param digit 要显示的数字（0-9）
-     * @param baseIndex 灯带上的起始像素索引（数字占用 15 个像素）
-     * @param color 颜色值（使用 Adafruit_NeoPixel::Color(r,g,b) 生成）
+     * @param digit [in] 要显示的数字（0-9）
+     * @param baseIndex [in] 灯带上的起始像素索引（每位数字占用 15 像素）
+     * @param color [in] 颜色值（Adafruit_NeoPixel::Color() 生成）
      */
     static void displayDigit(uint8_t digit, uint16_t baseIndex, uint32_t color);
 
     /**
      * @brief 清除指定数字区域（15 个像素）
+     * @param baseIndex [in] 起始像素索引
      */
     static void clear(uint16_t baseIndex);
 
     /**
-     * @brief 表示用于渲染整个显示帧的结构体（由 APP 层填充）
+     * @brief 显示帧状态结构体（由 APP 层填充）
      */
     struct DisplayState {
-        bool powerOn;             // 开/关
-        bool brightnessMode;      // 是否处于亮度调节界面
-        uint8_t brightnessIndex;  // 亮度档位索引（0..BRIGHTNESS_COUNT-1）
-        uint8_t targetBrightness; // 目标亮度（0-255），APP 层可计算呼吸效果后传入
-        bool breathingMode;       // 是否启用呼吸
-        uint8_t paletteIndex;     // 配色索引
-        bool is24Hour;            // 是否 24 小时制
-        uint8_t hour;
-        uint8_t minute;
-        uint8_t second;
+        bool powerOn;             ///< 开/关机状态（true=开机）
+        bool brightnessMode;      ///< 亮度调节界面标志（true=调节中）
+        uint8_t brightnessIndex;  ///< 亮度档位索引（0..BRIGHTNESS_COUNT-1）
+        uint8_t targetBrightness; ///< 目标亮度（0-255），可含呼吸效果
+        bool breathingMode;       ///< 呼吸灯使能（true=启用）
+        uint8_t paletteIndex;     ///< 配色方案索引
+        bool is24Hour;            ///< 24小时制标志（true=24h）
+        uint8_t hour;             ///< 时（0-23）
+        uint8_t minute;           ///< 分（0-59）
+        uint8_t second;           ///< 秒（0-59）
     };
 
     /**
-     * @brief 渲染整帧：由 APP 层构建 DisplayState 并调用，APP_Display 负责写入像素、差分比较并在必要时调用一次 show()
+     * @brief 渲染整帧：由 APP 层构建 DisplayState 并调用，负责像素写入与差分 show
+     * @param state [in] 显示帧状态
      */
     static void render(const DisplayState& state);
+
+    /**
+     * @brief 将显示状态提交到显示任务队列（覆盖式），由后台任务节拍渲染
+     * @param state [in] 显示帧状态
+     */
+    static void submitState(const DisplayState& state);
     /**
      * @brief 返回配色表数量（供 APP 层循环使用）
      */

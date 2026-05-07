@@ -40,14 +40,16 @@ public:
 
     /**
      * @brief 返回带 gamma 校正的颜色值（使用内部 gamma 表）
-     * @param r 红
-     * @param g 绿
-     * @param b 蓝
+     * @param r [in] 红色分量（0-255）
+     * @param g [in] 绿色分量（0-255）
+     * @param b [in] 蓝色分量（0-255）
+     * @return 校正后的 32 位颜色值
      */
     static uint32_t colorCorrected(uint8_t r, uint8_t g, uint8_t b);
 
     /**
      * @brief 设置 gamma 值并重建查找表（默认 2.2）
+     * @param gamma [in] gamma 值
      */
     static void setGamma(float gamma);
 

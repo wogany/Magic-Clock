@@ -74,6 +74,12 @@ public:
      */
     static bool isReady();
 
+    /**
+     * @brief 检查连接尝试是否已失败（超时）
+     * @return true 连接尝试已超时失败
+     */
+    static bool hasConnectionFailed();
+
 private:
     BSP_Wifi() = delete;
 };

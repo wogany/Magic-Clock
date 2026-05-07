@@ -1,3 +1,10 @@
+/**
+ * @file APP_Clock.h
+ * @brief APP 层：时钟应用状态机
+ *
+ * 支持 KEY1 开/关机，开机时显示实时 NTP 时间。
+ * 依赖 BSP_Wifi / BSP_Ws2812b / APP_Display。
+ */
 #ifndef APP_CLOCK_H
 #define APP_CLOCK_H
 
@@ -12,12 +19,23 @@
  */
 class APP_Clock {
 public:
-    enum class State { OFF, ON };
+    enum class State { OFF, ON }; ///< 时钟状态枚举
 
+    /**
+     * @brief 初始化时钟模块：注册按键回调、从 NVS 恢复设置
+     */
     static void begin();
+
+    /**
+     * @brief 时钟主循环：更新呼吸灯亮度、提交显示帧
+     */
     static void loop();
 
-    // 按键回调，供 BSP_Button 使用（签名与 BSP_Button::ButtonCallback 保持一致）
+    /**
+     * @brief 按键回调，供 BSP_Button 使用
+     * @param id [in] 按键 Id
+     * @param ev [in] 按键事件类型
+     */
     static void onButton(uint8_t id, BSP_Button::Event ev);
 
     /**
@@ -31,11 +49,15 @@ public:
      */
     static void toggleHourMode();
 
+    /**
+     * @brief 获取当前时钟状态
+     * @return State 枚举值
+     */
     static State getState();
+
 private:
-    static volatile State s_state;
-    // 24 小时制标志（true=24h, false=12h）
-    static volatile bool s_24Hour;
+    static volatile State s_state;   ///< 时钟状态（OFF/ON）
+    static volatile bool s_24Hour;   ///< 24小时制标志（true=24h, false=12h）
 };
 
 #endif // APP_CLOCK_H
