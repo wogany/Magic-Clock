@@ -15,8 +15,8 @@
 #define BREATH_TOTAL_STEPS  300   ///< 呼吸灯一个完整周期步数（上升 150 + 下降 150）
 #define BREATH_PERIOD_MS    (BREATH_STEP_MS * BREATH_TOTAL_STEPS)  ///< 呼吸灯周期（ms）
 
-// 亮度档位配置（5 档：30~150）
-#define DEFAULT_BRIGHTNESS_LEVELS  {30, 60, 90, 120, 150} ///< 亮度档位数组
+// 亮度档位配置（5 档：50~250）
+#define DEFAULT_BRIGHTNESS_LEVELS  {50, 100, 150, 200, 250} ///< 亮度档位数组
 #define BRIGHTNESS_COUNT           5                      ///< 亮度档位数量
 
 #endif // MAGIC_CLOCK_CONFIG_H

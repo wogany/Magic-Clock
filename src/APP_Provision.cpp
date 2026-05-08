@@ -1,9 +1,8 @@
 /**
  * @file APP_Provision.cpp
- * @brief APP 层 WiFi 配网模式实现
+ * @brief APP layer: WiFi provisioning mode implementation
  *
- * 支持 AP 模式、DNS 劫持（Captive Portal）和异步 HTTP 配网页面。
- * 配网流程：启动 AP → 用户连接 → 扫描 WiFi → 提交凭证 → STA 验证 → 保存 NVS → 关闭 AP。
+ * Simplified implementation supporting AP mode, DNS hijacking and basic HTTP provisioning interface.
  */
 
 #include "APP_Provision.h"
@@ -18,44 +17,41 @@
 #include <freertos/task.h>
 
 namespace {
-    volatile APP_Provision::State s_state = APP_Provision::State::idle; ///< 当前配网状态
-    volatile int32_t s_lastError = 0;                                   ///< 最近错误码（0=无错误）
+    // Provisioning mode state
+    volatile APP_Provision::State s_state = APP_Provision::State::idle;
+    volatile int32_t s_lastError = 0;
 
-    // ── AP 与网络配置 ──
-    static const char* AP_SSID_PREFIX = "Magic-Clock-";   ///< AP 名称前缀
-    static const char* AP_PASSWORD = "12345678";           ///< AP 密码（8 位）
-    static const IPAddress AP_IP(192, 168, 4, 1);         ///< AP IP 地址
-    static const IPAddress AP_GATEWAY(192, 168, 4, 1);    ///< AP 网关
-    static const IPAddress AP_SUBNET(255, 255, 255, 0);   ///< AP 子网掩码
-    static const uint16_t HTTP_PORT = 80;                  ///< HTTP 服务端口
-    static const uint16_t DNS_PORT = 53;                   ///< DNS 服务端口
+    // Provisioning parameters
+    static const char* AP_SSID_PREFIX = "Magic-Clock-";
+    static const char* AP_PASSWORD = "12345678";
+    static const IPAddress AP_IP(192, 168, 4, 1);
+    static const IPAddress AP_GATEWAY(192, 168, 4, 1);
+    static const IPAddress AP_SUBNET(255, 255, 255, 0);
+    static const uint16_t HTTP_PORT = 80;
+    static const uint16_t DNS_PORT = 53;
 
-    // ── 临时凭据（验证通过后写入 NVS） ──
-    static String s_tempSsid = "";       ///< 用户提交的 WiFi 名称
-    static String s_tempPassword = "";   ///< 用户提交的 WiFi 密码
+    // User input credentials
+    static String s_tempSsid = "";
+    static String s_tempPassword = "";
 
-    // ── 扫描 / 连接任务 ──
-    static TaskHandle_t s_scanTaskHandle = nullptr;    ///< 后台扫描任务句柄
-    static TaskHandle_t s_connectTaskHandle = nullptr; ///< 后台连接任务句柄
-    static volatile bool s_scanRunning = false;        ///< 扫描进行中标志
-    static String s_scanJson = "[]";                   ///< 扫描结果 JSON 缓存
-
-    // ── WiFi 扫描结果缓冲区 ──
-    static const int MAX_SCAN_RESULTS = 20;  ///< 最大扫描结果数
-
-    /**
-     * @brief 扫描结果条目
-     */
+    // Scan / connection task handles
+    static TaskHandle_t s_scanTaskHandle = nullptr;
+    static TaskHandle_t s_connectTaskHandle = nullptr;
+    static volatile bool s_scanRunning = false;
+    static String s_scanJson = "[]";
+    
+    // WiFi scan results buffer (保存扫描结果，避免跨任务丢失)
+    static const int MAX_SCAN_RESULTS = 20;
     struct ScanResult {
-        String ssid;   ///< WiFi 名称
-        int rssi;      ///< 信号强度（dBm）
+        String ssid;
+        int rssi;
     };
-    static ScanResult s_scanResults[MAX_SCAN_RESULTS]; ///< 扫描结果数组
-    static int s_scanCount = 0;                        ///< 有效扫描结果数
+    static ScanResult s_scanResults[MAX_SCAN_RESULTS];
+    static int s_scanCount = 0;
 
-    // ── HTTP/DNS 服务实例 ──
-    AsyncWebServer* s_webServer = nullptr;   ///< 异步 HTTP 服务器实例
-    DNSServer* s_dnsServer = nullptr;        ///< DNS 服务器实例
+    // Instances
+    AsyncWebServer* s_webServer = nullptr;
+    DNSServer* s_dnsServer = nullptr;
 
     /**
      * @brief 后台连接任务：验证 STA 凭证并完成配网收尾
@@ -64,8 +60,7 @@ namespace {
     static void provisionConnectTask(void* pv);
 
     /**
-     * @brief 根据 ESP32 芯片 MAC 地址后两字节生成唯一 AP 名称
-     * @return AP SSID 字符串（格式 "Magic-Clock-XXXX"）
+     * @brief Generate AP SSID from chip MAC address
      */
     String buildApSsid() {
         uint64_t chipMac = ESP.getEfuseMac();
@@ -76,9 +71,9 @@ namespace {
     }
 
     /**
-     * @brief 转义 JSON 字符串中的特殊字符
-     * @param [in] input 原始字符串
-     * @return 转义后的安全 JSON 字符串
+     * @brief 转义 JSON 字符串
+     * @param[in] input 原始字符串
+     * @return 转义后的字符串
      */
     String escapeJsonString(const String& input) {
         String output;
@@ -106,8 +101,8 @@ namespace {
     }
 
     /**
-     * @brief 从缓冲区构建扫描结果 JSON 数组
-     * @param [in] n 扫描到的网络数量
+     * @brief 生成扫描结果 JSON (从缓冲区读取)
+     * @param[in] n 扫描到的网络数量
      * @return JSON 数组字符串
      */
     String buildScanJson(int n) {
@@ -122,8 +117,101 @@ namespace {
     }
 
     /**
-     * @brief 后台扫描任务：收集 WiFi 列表并缓存结果
-     * @param [in] pv 任务参数（未使用）
+     * @brief 后台连接任务：验证 STA 凭证并完成配网收尾
+     * @param[in] pv 任务参数
+     */
+    static void provisionConnectTask(void* pv) {
+        (void)pv;
+        printf("APP_Provision: starting STA connection (SSID=%s)\n", s_tempSsid.c_str());
+
+        // Disconnect STA if already connected
+        WiFi.disconnect(true);
+        vTaskDelay(pdMS_TO_TICKS(500));
+
+        // Start STA connection
+        WiFi.mode(WIFI_AP_STA);
+        WiFi.begin(s_tempSsid.c_str(), s_tempPassword.c_str());
+
+        // Wait for connection, timeout 20 seconds
+        const uint32_t timeout = 20000;
+        uint32_t startMs = millis();
+        bool connected = false;
+
+        while (millis() - startMs < timeout) {
+            if (WiFi.status() == WL_CONNECTED) {
+                connected = true;
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(500));
+        }
+
+        if (!connected) {
+            printf("APP_Provision: STA connection failed (timeout)\n");
+            s_state = APP_Provision::State::failed;
+            s_lastError = 1; // Connection timeout
+            s_connectTaskHandle = nullptr;
+            vTaskDelete(nullptr);
+            return;
+        }
+
+        // Get IP, timeout 5 seconds
+        startMs = millis();
+        bool hasIp = false;
+        while (millis() - startMs < 5000) {
+            if (WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
+                hasIp = true;
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(200));
+        }
+
+        if (!hasIp) {
+            printf("APP_Provision: failed to get IP\n");
+            s_state = APP_Provision::State::failed;
+            s_lastError = 5; // Failed to get IP
+            s_connectTaskHandle = nullptr;
+            vTaskDelete(nullptr);
+            return;
+        }
+
+        // Connection successful
+        printf("APP_Provision: STA connected successfully, IP=%s\n", WiFi.localIP().toString().c_str());
+
+        // Save credentials to NVS
+        Preferences* prefs = BSP_Nvs::getPreferences();
+        if (prefs) {
+            prefs->putString("wifi_ssid", s_tempSsid);
+            prefs->putString("wifi_pass", s_tempPassword);
+            printf("APP_Provision: credentials saved to NVS\n");
+        }
+
+        s_state = APP_Provision::State::success;
+        s_lastError = 0;
+
+        // Wait 2 seconds then stop AP
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        if (s_webServer) {
+            s_webServer->end();
+            delete s_webServer;
+            s_webServer = nullptr;
+        }
+        if (s_dnsServer) {
+            s_dnsServer->stop();
+            delete s_dnsServer;
+            s_dnsServer = nullptr;
+        }
+        WiFi.softAPdisconnect(true);
+        WiFi.mode(WIFI_STA);
+        printf("APP_Provision: AP stopped, device in STA mode\n");
+
+        s_connectTaskHandle = nullptr;
+
+        vTaskDelete(nullptr);
+    }
+
+    /**
+     * @brief 后台扫描任务：异步收集 WiFi 列表
+     * @param[in] pv 任务参数
      */
     static void provisionScanTask(void* pv) {
         (void)pv;
@@ -157,104 +245,8 @@ namespace {
     }
 
     /**
-     * @brief 后台连接任务：验证 STA 凭证、保存到 NVS、关闭 AP 并切回 STA 模式
-     * @param [in] pv 任务参数（未使用）
-     */
-    static void provisionConnectTask(void* pv) {
-        (void)pv;
-        printf("APP_Provision: 开始 STA 连接验证 (SSID=%s)\n", s_tempSsid.c_str());
-
-        // 断开已有 STA 连接
-        WiFi.disconnect(true);
-        vTaskDelay(pdMS_TO_TICKS(500));
-
-        // 切换到 AP_STA 模式并启动 STA 连接
-        WiFi.mode(WIFI_AP_STA);
-        WiFi.begin(s_tempSsid.c_str(), s_tempPassword.c_str());
-
-        // 等待连接，超时 20 秒
-        const uint32_t timeout = 20000;
-        uint32_t startMs = millis();
-        bool connected = false;
-
-        while (millis() - startMs < timeout) {
-            if (WiFi.status() == WL_CONNECTED) {
-                connected = true;
-                break;
-            }
-            vTaskDelay(pdMS_TO_TICKS(500));
-        }
-
-        if (!connected) {
-            printf("APP_Provision: STA 连接失败（超时）\n");
-            s_state = APP_Provision::State::failed;
-            s_lastError = 1;
-            s_connectTaskHandle = nullptr;
-            vTaskDelete(nullptr);
-            return;
-        }
-
-        // 等待获取 IP，超时 5 秒
-        startMs = millis();
-        bool hasIp = false;
-        while (millis() - startMs < 5000) {
-            if (WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
-                hasIp = true;
-                break;
-            }
-            vTaskDelay(pdMS_TO_TICKS(200));
-        }
-
-        if (!hasIp) {
-            printf("APP_Provision: 获取 IP 失败\n");
-            s_state = APP_Provision::State::failed;
-            s_lastError = 5;
-            s_connectTaskHandle = nullptr;
-            vTaskDelete(nullptr);
-            return;
-        }
-
-        // 连接成功
-        printf("APP_Provision: STA 连接成功, IP=%s\n", WiFi.localIP().toString().c_str());
-
-        // 将凭证保存到 NVS
-        Preferences* prefs = BSP_Nvs::getPreferences();
-        if (prefs) {
-            prefs->putString("wifi_ssid", s_tempSsid);
-            prefs->putString("wifi_pass", s_tempPassword);
-            printf("APP_Provision: 凭证已保存到 NVS\n");
-        }
-
-        // 连接成功后立即启动 NTP 时间同步（中国时区 UTC+8）
-        BSP_Wifi::startNTP("pool.ntp.org", 8 * 3600, 0);
-        printf("APP_Provision: NTP 时间同步已启动\n");
-
-        s_state = APP_Provision::State::success;
-        s_lastError = 0;
-
-        // 等待 2 秒后关闭 AP
-        vTaskDelay(pdMS_TO_TICKS(2000));
-        if (s_webServer) {
-            s_webServer->end();
-            delete s_webServer;
-            s_webServer = nullptr;
-        }
-        if (s_dnsServer) {
-            s_dnsServer->stop();
-            delete s_dnsServer;
-            s_dnsServer = nullptr;
-        }
-        WiFi.softAPdisconnect(true);
-        WiFi.mode(WIFI_STA);
-        printf("APP_Provision: AP 已关闭，设备切换到 STA 模式\n");
-
-        s_connectTaskHandle = nullptr;
-        vTaskDelete(nullptr);
-    }
-
-    /**
-     * @brief HTTP 处理函数：获取 WiFi 扫描结果（首次请求时触发后台扫描）
-     * @param [in] request HTTP 请求对象
+     * @brief HTTP handler: 获取 WiFi 扫描结果
+     * @param[in] request HTTP 请求对象
      */
     void handleScanWifi(AsyncWebServerRequest* request) {
         // 第一次请求时启动后台扫描任务，后续请求只返回缓存结果
@@ -262,9 +254,8 @@ namespace {
             s_scanRunning = true;
             s_scanJson = "[]";
             s_scanCount = 0;
-            // ESP32-C3 为单核，使用 xTaskCreate
-            BaseType_t res = xTaskCreate(
-                provisionScanTask, "provScan", 4096, nullptr, 1, &s_scanTaskHandle
+            BaseType_t res = xTaskCreatePinnedToCore(
+                provisionScanTask, "provScan", 4096, nullptr, 1, &s_scanTaskHandle, 1
             );
             if (res != pdPASS) {
                 s_scanRunning = false;
@@ -283,8 +274,8 @@ namespace {
     }
 
     /**
-     * @brief HTTP 处理函数：接收用户提交的 SSID 和密码，启动后台连接验证
-     * @param [in] request HTTP 请求对象
+     * @brief HTTP handler: submit SSID and password
+     * @param[in] request HTTP 请求对象
      */
     void handleProvisionSubmit(AsyncWebServerRequest* request) {
         if (!request->hasParam("ssid", true) || !request->hasParam("password", true)) {
@@ -304,9 +295,96 @@ namespace {
         s_state = APP_Provision::State::connecting;
         s_lastError = 0;
 
-        // ESP32-C3 为单核，使用 xTaskCreate
-        BaseType_t res = xTaskCreate(
-            provisionConnectTask, "provConnect", 4096, nullptr, 2, &s_connectTaskHandle
+        BaseType_t res = xTaskCreatePinnedToCore(
+            [](void* pv) {
+                (void)pv;
+                printf("APP_Provision: starting STA connection (SSID=%s)\n", s_tempSsid.c_str());
+
+                // Disconnect STA if already connected
+                WiFi.disconnect(true);
+                vTaskDelay(pdMS_TO_TICKS(500));
+
+                // Start STA connection
+                WiFi.mode(WIFI_AP_STA);
+                WiFi.begin(s_tempSsid.c_str(), s_tempPassword.c_str());
+
+                // Wait for connection, timeout 20 seconds
+                const uint32_t timeout = 20000;
+                uint32_t startMs = millis();
+                bool connected = false;
+
+                while (millis() - startMs < timeout) {
+                    if (WiFi.status() == WL_CONNECTED) {
+                        connected = true;
+                        break;
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(500));
+                }
+
+                if (!connected) {
+                    printf("APP_Provision: STA connection failed (timeout)\n");
+                    s_state = APP_Provision::State::failed;
+                    s_lastError = 1; // Connection timeout
+                    s_connectTaskHandle = nullptr;
+                    vTaskDelete(nullptr);
+                    return;
+                }
+
+                // Get IP, timeout 5 seconds
+                startMs = millis();
+                bool hasIp = false;
+                while (millis() - startMs < 5000) {
+                    if (WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
+                        hasIp = true;
+                        break;
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(200));
+                }
+
+                if (!hasIp) {
+                    printf("APP_Provision: failed to get IP\n");
+                    s_state = APP_Provision::State::failed;
+                    s_lastError = 5; // Failed to get IP
+                    s_connectTaskHandle = nullptr;
+                    vTaskDelete(nullptr);
+                    return;
+                }
+
+                // Connection successful
+                printf("APP_Provision: STA connected successfully, IP=%s\n", WiFi.localIP().toString().c_str());
+
+                // Save credentials to NVS
+                Preferences* prefs = BSP_Nvs::getPreferences();
+                if (prefs) {
+                    prefs->putString("wifi_ssid", s_tempSsid);
+                    prefs->putString("wifi_pass", s_tempPassword);
+                    printf("APP_Provision: credentials saved to NVS\n");
+                }
+
+                s_state = APP_Provision::State::success;
+                s_lastError = 0;
+
+                // Wait 2 seconds then stop AP
+                vTaskDelay(pdMS_TO_TICKS(2000));
+                if (s_webServer) {
+                    s_webServer->end();
+                    delete s_webServer;
+                    s_webServer = nullptr;
+                }
+                if (s_dnsServer) {
+                    s_dnsServer->stop();
+                    delete s_dnsServer;
+                    s_dnsServer = nullptr;
+                }
+                WiFi.softAPdisconnect(true);
+                WiFi.mode(WIFI_STA);
+                printf("APP_Provision: AP stopped, device in STA mode\n");
+
+                s_connectTaskHandle = nullptr;
+
+                vTaskDelete(nullptr);
+            },
+            "provConnect", 4096, nullptr, 2, &s_connectTaskHandle, 1
         );
         if (res != pdPASS) {
             printf("APP_Provision: failed to start connect task\n");
@@ -321,8 +399,7 @@ namespace {
     }
 
     /**
-     * @brief HTTP 处理函数：查询配网状态与错误码
-     * @param [in] request HTTP 请求对象
+     * @brief HTTP handler: query provisioning status
      */
     void handleProvisionStatus(AsyncWebServerRequest* request) {
         String json = "{\"state\":";
@@ -338,8 +415,7 @@ namespace {
     }
 
     /**
-     * @brief HTTP 处理函数：返回配网页面 HTML
-     * @param [in] request HTTP 请求对象
+     * @brief HTTP handler: serve simple HTML provisioning page
      */
     void handleRoot(AsyncWebServerRequest* request) {
         String html = 
@@ -399,30 +475,22 @@ namespace {
     }
 
     /**
-     * @brief Captive Portal 处理函数：拦截所有域名请求，重定向到配网页面
-     * @param [in] request HTTP 请求对象
+     * @brief Captive Portal: handle any domain request, redirect to provisioning page
      */
     void handleCaptivePortal(AsyncWebServerRequest* request) {
         request->redirect("http://192.168.4.1/");
     }
 
     /**
-     * @brief 后台任务：STA 连接验证
+     * @brief Background task for STA connection verification
      */
 }
 
-/**
- * @brief 初始化配网模块（预留扩展）
- */
 void APP_Provision::begin() {
-    // 预留：可在此加载已保存的凭证并尝试连接
+    // Initialize space, can load previously saved credentials and attempt connection
     printf("APP_Provision: module initialized\n");
 }
 
-/**
- * @brief 启动配网模式：创建 AP、DNS 劫持、HTTP 服务器
- * @note 仅在 idle 状态下可启动，重复调用会被忽略
- */
 void APP_Provision::startProvisioning() {
     if (s_state != State::idle) {
         printf("APP_Provision: already running (state=%d), ignoring\n", (int)s_state);
@@ -431,7 +499,7 @@ void APP_Provision::startProvisioning() {
 
     printf("APP_Provision: starting provisioning mode\n");
 
-    // 启动 AP（需要 AP_STA 模式以启用 WiFi 扫描）
+    // Start AP (需要 AP_STA 模式以启用 WiFi 扫描)
     String apSsid = buildApSsid();
     WiFi.mode(WIFI_AP_STA);
     WiFi.softAPConfig(AP_IP, AP_GATEWAY, AP_SUBNET);
@@ -443,14 +511,14 @@ void APP_Provision::startProvisioning() {
     }
     printf("APP_Provision: AP started (SSID=%s, IP=192.168.4.1)\n", apSsid.c_str());
 
-    // 启动 DNS 服务器（Captive Portal 劫持）
+    // Start DNS server (Captive Portal hijacking)
     if (s_dnsServer) delete s_dnsServer;
     s_dnsServer = new DNSServer();
     s_dnsServer->setErrorReplyCode(DNSReplyCode::NoError);
     s_dnsServer->start(DNS_PORT, "*", AP_IP);
     printf("APP_Provision: DNS server started\n");
 
-    // 启动 HTTP 服务器
+    // Start HTTP server
     if (s_webServer) delete s_webServer;
     s_webServer = new AsyncWebServer(HTTP_PORT);
 
@@ -465,7 +533,7 @@ void APP_Provision::startProvisioning() {
     s_webServer->on("/api/provision/submit", HTTP_POST, handleProvisionSubmit);
     s_webServer->on("/api/provision/status", HTTP_GET, handleProvisionStatus);
     
-    // Captive Portal 探测路径（未匹配的请求重定向到配网页面）
+    // Captive Portal probe paths
     s_webServer->onNotFound(handleCaptivePortal);
 
     s_webServer->begin();
@@ -474,9 +542,6 @@ void APP_Provision::startProvisioning() {
     s_state = State::ap_running;
 }
 
-/**
- * @brief 停止配网模式：关闭 HTTP/DNS 服务、释放 AP、切回 STA 模式
- */
 void APP_Provision::stopProvisioning() {
     printf("APP_Provision: stopping provisioning mode\n");
 
@@ -499,28 +564,16 @@ void APP_Provision::stopProvisioning() {
     s_lastError = 0;
 }
 
-/**
- * @brief 获取当前配网状态
- * @return State 枚举值
- */
 APP_Provision::State APP_Provision::getState() {
     return s_state;
 }
 
-/**
- * @brief 获取最近错误码
- * @return 错误码（0=无错误）
- */
 int32_t APP_Provision::getLastError() {
     return s_lastError;
 }
 
-/**
- * @brief 配网主循环：处理 DNS 请求（Captive Portal 劫持）
- * @note 需在主循环中周期性调用
- */
 void APP_Provision::loop() {
-    // 处理 DNS 请求（Captive Portal 劫持）
+    // Handle DNS requests (Captive Portal)
     if (s_dnsServer) {
         s_dnsServer->processNextRequest();
     }

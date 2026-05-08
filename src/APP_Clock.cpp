@@ -27,7 +27,7 @@ static const char* NVS_KEY_PALETTE = "palette";     ///< 配色索引存储键
 static const char* NVS_KEY_BRIGHT = "brightness_idx"; ///< 亮度档位索引存储键
 
 // ── 亮度配置 ──
-static const uint8_t BRIGHTNESS_LEVELS[] = DEFAULT_BRIGHTNESS_LEVELS; ///< 亮度档位表（5 档，值 30~150）
+static const uint8_t BRIGHTNESS_LEVELS[] = DEFAULT_BRIGHTNESS_LEVELS; ///< 亮度档位表（5 档，值 50~250）
 static volatile uint8_t s_brightnessIndex = 0;    ///< 当前亮度档位索引（0 ~ BRIGHTNESS_COUNT-1）
 static volatile bool s_brightnessMode = false;    ///< 亮度调节界面激活标志（true=进入亮度调节）
 static uint32_t s_lastKey4Ms = 0;                 ///< 上次 KEY4 短按时刻（ms）
